@@ -1,5 +1,9 @@
 package com.placementcell.database;
 
+import com.placementcell.exception.DataAccessException;
+import com.placementcell.exception.PlacementCellException;
+
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -11,24 +15,31 @@ public final class SchemaInitializer {
     private SchemaInitializer() {
     }
 
-    public static void initialize(Database database, Path schemaPath) throws Exception {
+    public static void initialize(Database database, Path schemaPath) throws PlacementCellException {
         if (!Files.exists(schemaPath)) {
-            throw new IllegalStateException("Missing schema file: " + schemaPath);
+            throw new PlacementCellException("Missing schema file: " + schemaPath);
         }
 
-        String script = Files.readString(schemaPath);
+        String script;
+        try {
+            script = Files.readString(schemaPath);
+        } catch (IOException exception) {
+            throw new PlacementCellException("Unable to read schema file.", exception);
+        }
         List<String> statements = splitStatements(removeCommentLines(script));
 
         database.execute(connection -> runStatements(connection, statements));
     }
 
-    private static void runStatements(Connection connection, List<String> statements) throws Exception {
+    private static void runStatements(Connection connection, List<String> statements) throws PlacementCellException {
         try (Statement statement = connection.createStatement()) {
             for (String sql : statements) {
                 if (!sql.isBlank()) {
                     statement.execute(sql);
                 }
             }
+        } catch (Exception exception) {
+            throw new DataAccessException("Unable to initialize database schema.", exception);
         }
     }
 

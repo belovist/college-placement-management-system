@@ -1,10 +1,17 @@
 package com.placementcell.ui;
 
+import com.placementcell.exception.DataAccessException;
+import com.placementcell.exception.DuplicateRecordException;
+import com.placementcell.exception.EligibilityException;
+import com.placementcell.exception.NotFoundException;
+import com.placementcell.exception.ValidationException;
 import com.placementcell.model.ApplicationForm;
+import com.placementcell.model.ApplicationRecord;
 import com.placementcell.model.Company;
 import com.placementcell.model.CompanyForm;
 import com.placementcell.model.DriveForm;
 import com.placementcell.model.PlacementSnapshot;
+import com.placementcell.model.PlacementDrive;
 import com.placementcell.model.Student;
 import com.placementcell.model.StudentEligibility;
 import com.placementcell.model.StudentForm;
@@ -225,15 +232,17 @@ public class PlacementManagementFrame extends JFrame {
         }
     }
 
-    private void runMutation(String successMessage, DangerousAction action) {
+    private boolean runMutation(String successMessage, DangerousAction action) {
         setBusy(true);
         try {
             action.run();
             snapshot = dataService.loadSnapshot();
             snapshotConsumers.values().forEach(consumer -> consumer.accept(snapshot));
             JOptionPane.showMessageDialog(this, successMessage, "CPMS", JOptionPane.INFORMATION_MESSAGE);
+            return true;
         } catch (Exception exception) {
             showError(exception);
+            return false;
         } finally {
             setBusy(false);
         }
@@ -244,10 +253,23 @@ public class PlacementManagementFrame extends JFrame {
     }
 
     private void showError(Exception exception) {
+        String title = "Something went wrong";
+        if (exception instanceof ValidationException) {
+            title = "Validation Error";
+        } else if (exception instanceof DuplicateRecordException) {
+            title = "Duplicate Record";
+        } else if (exception instanceof EligibilityException) {
+            title = "Eligibility Check Failed";
+        } else if (exception instanceof NotFoundException) {
+            title = "Record Not Found";
+        } else if (exception instanceof DataAccessException) {
+            title = "Database Error";
+        }
+
         JOptionPane.showMessageDialog(
                 this,
                 exception.getMessage() == null ? exception.toString() : exception.getMessage(),
-                "Something went wrong",
+                title,
                 JOptionPane.ERROR_MESSAGE
         );
     }
@@ -414,6 +436,10 @@ public class PlacementManagementFrame extends JFrame {
         return value;
     }
 
+    private static String optionalText(JTextField field) {
+        return field.getText() == null ? "" : field.getText().trim();
+    }
+
     private static double parseDouble(JTextField field, String label) {
         try {
             return Double.parseDouble(text(field));
@@ -574,13 +600,18 @@ public class PlacementManagementFrame extends JFrame {
             }
 
             IdLabelItem selectedDrive = (IdLabelItem) driveSelector.getSelectedItem();
-            List<StudentEligibility> preview = dataService.buildEligibilityPreview(snapshot, selectedDrive.id());
-            long eligibleCount = preview.stream().filter(StudentEligibility::eligible).count();
+            try {
+                List<StudentEligibility> preview = dataService.buildEligibilityPreview(snapshot, selectedDrive.id());
+                long eligibleCount = preview.stream().filter(StudentEligibility::eligible).count();
 
-            eligibilityHeadline.setText(eligibleCount + " eligible out of " + preview.size() + " students for this drive.");
-            eligibilityList.setListData(preview.stream()
-                    .map(item -> (item.eligible() ? "Eligible" : "Blocked") + " - " + item.student().fullName() + " | " + item.message())
-                    .toArray(String[]::new));
+                eligibilityHeadline.setText(eligibleCount + " eligible out of " + preview.size() + " students for this drive.");
+                eligibilityList.setListData(preview.stream()
+                        .map(item -> (item.eligible() ? "Eligible" : "Blocked") + " - " + item.student().fullName() + " | " + item.message())
+                        .toArray(String[]::new));
+            } catch (Exception exception) {
+                eligibilityHeadline.setText("Unable to load eligibility preview.");
+                eligibilityList.setListData(new String[]{exception.getMessage()});
+            }
         }
     }
 
@@ -590,6 +621,7 @@ public class PlacementManagementFrame extends JFrame {
         private final TableRowSorter<DefaultTableModel> sorter = new TableRowSorter<>(model);
         private final JTextField searchField = new JTextField(18);
         private final JComboBox<String> statusFilter = new JComboBox<>(new String[]{"All", "AVAILABLE", "IN PROCESS", "PLACED"});
+        private final JLabel modeLabel = createCaption("Create mode");
         private final JTextField registrationField = new JTextField();
         private final JTextField nameField = new JTextField();
         private final JTextField emailField = new JTextField();
@@ -600,6 +632,7 @@ public class PlacementManagementFrame extends JFrame {
         private final JComboBox<String> genderField = new JComboBox<>(new String[]{"Any", "Female", "Male"});
         private final JTextField skillsField = new JTextField();
         private final JTextField resumeField = new JTextField();
+        private Long selectedStudentId;
 
         private StudentsPanel() {
             setOpaque(false);
@@ -609,6 +642,11 @@ public class PlacementManagementFrame extends JFrame {
             UiTheme.styleCombo(statusFilter);
             configureTableFilter(sorter, searchField, statusFilter, 6);
             table.setRowSorter(sorter);
+            table.getSelectionModel().addListSelectionListener(event -> {
+                if (!event.getValueIsAdjusting()) {
+                    loadSelectedStudentIntoForm();
+                }
+            });
 
             JPanel formCard = buildFormCard("Add Student", "Create student profiles with academic details and resume links.");
             JPanel fields = createFieldGrid();
@@ -637,13 +675,25 @@ public class PlacementManagementFrame extends JFrame {
             UiTheme.stylePrimaryButton(saveButton);
             saveButton.addActionListener(event -> saveStudent());
 
+            JButton updateButton = new JButton("Update Selected");
+            UiTheme.styleSecondaryButton(updateButton);
+            updateButton.addActionListener(event -> updateStudent());
+
+            JButton deleteButton = new JButton("Delete Selected");
+            UiTheme.styleSecondaryButton(deleteButton);
+            deleteButton.addActionListener(event -> deleteStudent());
+
             JButton clearButton = new JButton("Clear");
             UiTheme.styleSecondaryButton(clearButton);
             clearButton.addActionListener(event -> clearStudentForm());
 
-            JPanel actions = createToolbar(saveButton, clearButton);
+            JPanel actions = createToolbar(saveButton, updateButton, deleteButton, clearButton);
             formCard.add(fields, BorderLayout.CENTER);
-            formCard.add(actions, BorderLayout.SOUTH);
+            JPanel footer = new JPanel(new BorderLayout(0, 8));
+            footer.setOpaque(false);
+            footer.add(modeLabel, BorderLayout.NORTH);
+            footer.add(actions, BorderLayout.SOUTH);
+            formCard.add(footer, BorderLayout.SOUTH);
 
             JPanel tableCard = buildFormCard("Student Registry", "Search, filter, refresh, and export student records.");
             JButton exportButton = new JButton("Export CSV");
@@ -679,7 +729,7 @@ public class PlacementManagementFrame extends JFrame {
         }
 
         private void saveStudent() {
-            runMutation("Student saved successfully.", () -> dataService.createStudent(new StudentForm(
+            if (runMutation("Student saved successfully.", () -> dataService.createStudent(new StudentForm(
                     text(registrationField),
                     text(nameField),
                     text(emailField),
@@ -689,12 +739,88 @@ public class PlacementManagementFrame extends JFrame {
                     parseInt(backlogField, "Backlogs"),
                     Objects.requireNonNull(genderField.getSelectedItem()).toString(),
                     text(skillsField),
-                    text(resumeField)
-            )));
-            clearStudentForm();
+                    optionalText(resumeField)
+            )))) {
+                clearStudentForm();
+            }
+        }
+
+        private void updateStudent() {
+            if (selectedStudentId == null) {
+                JOptionPane.showMessageDialog(this, "Select a student row first to update it.", "CPMS", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+
+            if (runMutation("Student updated successfully.", () -> dataService.updateStudent(selectedStudentId, new StudentForm(
+                    text(registrationField),
+                    text(nameField),
+                    text(emailField),
+                    text(phoneField),
+                    text(departmentField),
+                    parseDouble(cgpaField, "CGPA"),
+                    parseInt(backlogField, "Backlogs"),
+                    Objects.requireNonNull(genderField.getSelectedItem()).toString(),
+                    text(skillsField),
+                    optionalText(resumeField)
+            )))) {
+                clearStudentForm();
+            }
+        }
+
+        private void deleteStudent() {
+            if (selectedStudentId == null) {
+                JOptionPane.showMessageDialog(this, "Select a student row first to delete it.", "CPMS", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+
+            int confirmation = JOptionPane.showConfirmDialog(
+                    this,
+                    "Delete this student? Related application records will also be removed.",
+                    "Confirm Delete",
+                    JOptionPane.YES_NO_OPTION,
+                    JOptionPane.WARNING_MESSAGE
+            );
+            if (confirmation != JOptionPane.YES_OPTION) {
+                return;
+            }
+
+            if (runMutation("Student deleted successfully.", () -> dataService.deleteStudent(selectedStudentId))) {
+                clearStudentForm();
+            }
+        }
+
+        private void loadSelectedStudentIntoForm() {
+            int selectedRow = table.getSelectedRow();
+            if (selectedRow < 0 || snapshot == null) {
+                return;
+            }
+
+            int modelRow = table.convertRowIndexToModel(selectedRow);
+            long studentId = Long.parseLong(model.getValueAt(modelRow, 0).toString());
+            Student student = snapshot.students().stream()
+                    .filter(item -> item.id() == studentId)
+                    .findFirst()
+                    .orElse(null);
+            if (student == null) {
+                return;
+            }
+
+            selectedStudentId = student.id();
+            registrationField.setText(student.registrationNo());
+            nameField.setText(student.fullName());
+            emailField.setText(student.email());
+            phoneField.setText(student.phone());
+            departmentField.setText(student.department());
+            cgpaField.setText(formatDecimal(student.cgpa()));
+            backlogField.setText(String.valueOf(student.backlogs()));
+            genderField.setSelectedItem(student.gender());
+            skillsField.setText(student.skills());
+            resumeField.setText(student.resumeUrl());
+            modeLabel.setText("Edit mode: " + student.fullName());
         }
 
         private void clearStudentForm() {
+            selectedStudentId = null;
             registrationField.setText("");
             nameField.setText("");
             emailField.setText("");
@@ -705,6 +831,8 @@ public class PlacementManagementFrame extends JFrame {
             genderField.setSelectedIndex(0);
             skillsField.setText("");
             resumeField.setText("");
+            modeLabel.setText("Create mode");
+            table.clearSelection();
         }
     }
 
@@ -801,18 +929,19 @@ public class PlacementManagementFrame extends JFrame {
         }
 
         private void saveCompany() {
-            runMutation("Company saved successfully.", () -> dataService.createCompany(new CompanyForm(
+            if (runMutation("Company saved successfully.", () -> dataService.createCompany(new CompanyForm(
                     text(companyNameField),
                     text(locationField),
-                    text(branchField),
+                    optionalText(branchField),
                     text(roleField),
                     parseDouble(packageField, "Package"),
                     parseDouble(minCgpaField, "Minimum CGPA"),
                     parseInt(maxBacklogsField, "Max backlogs"),
                     Objects.requireNonNull(genderField.getSelectedItem()).toString(),
                     Objects.requireNonNull(statusField.getSelectedItem()).toString()
-            )));
-            clearCompanyForm();
+            )))) {
+                clearCompanyForm();
+            }
         }
 
         private void clearCompanyForm() {
@@ -979,7 +1108,7 @@ public class PlacementManagementFrame extends JFrame {
                 return;
             }
 
-            runMutation("Placement drive created successfully.", () -> dataService.createDrive(new DriveForm(
+            if (runMutation("Placement drive created successfully.", () -> dataService.createDrive(new DriveForm(
                     selectedCompany.id(),
                     text(titleField),
                     LocalDate.parse(text(dateField)),
@@ -987,8 +1116,9 @@ public class PlacementManagementFrame extends JFrame {
                     Objects.requireNonNull(modeField.getSelectedItem()).toString(),
                     text(venueField),
                     Objects.requireNonNull(statusField.getSelectedItem()).toString()
-            )));
-            clearDriveForm();
+            )))) {
+                clearDriveForm();
+            }
         }
 
         private void clearDriveForm() {
@@ -1007,12 +1137,14 @@ public class PlacementManagementFrame extends JFrame {
         private final TableRowSorter<DefaultTableModel> sorter = new TableRowSorter<>(model);
         private final JTextField searchField = new JTextField(18);
         private final JComboBox<String> statusFilter = new JComboBox<>(new String[]{"All", "Applied", "Shortlisted", "Selected", "Rejected"});
+        private final JLabel modeLabel = createCaption("Create mode");
         private final JComboBox<IdLabelItem> studentField = new JComboBox<>();
         private final JComboBox<IdLabelItem> driveField = new JComboBox<>();
         private final JComboBox<String> statusField = new JComboBox<>(new String[]{"Applied", "Shortlisted", "Selected", "Rejected"});
         private final JTextField roundField = new JTextField("Screening");
         private final JTextArea notesField = new JTextArea();
         private final JTextArea previewArea = new JTextArea();
+        private Long selectedApplicationId;
 
         private ApplicationsPanel() {
             setOpaque(false);
@@ -1022,6 +1154,11 @@ public class PlacementManagementFrame extends JFrame {
             UiTheme.styleCombo(statusFilter);
             configureTableFilter(sorter, searchField, statusFilter, 5);
             table.setRowSorter(sorter);
+            table.getSelectionModel().addListSelectionListener(event -> {
+                if (!event.getValueIsAdjusting()) {
+                    loadSelectedApplicationIntoForm();
+                }
+            });
 
             JPanel formCard = buildFormCard("Record Application", "Track student progress from application to selection.");
             JPanel fields = createFieldGrid();
@@ -1055,6 +1192,10 @@ public class PlacementManagementFrame extends JFrame {
             UiTheme.stylePrimaryButton(saveButton);
             saveButton.addActionListener(event -> saveApplication());
 
+            JButton updateButton = new JButton("Update Selected");
+            UiTheme.styleSecondaryButton(updateButton);
+            updateButton.addActionListener(event -> updateApplication());
+
             JButton clearButton = new JButton("Clear");
             UiTheme.styleSecondaryButton(clearButton);
             clearButton.addActionListener(event -> clearApplicationForm());
@@ -1077,7 +1218,11 @@ public class PlacementManagementFrame extends JFrame {
             JPanel footer = new JPanel(new BorderLayout(0, 10));
             footer.setOpaque(false);
             footer.add(stacked, BorderLayout.CENTER);
-            footer.add(createToolbar(suggestButton, saveButton, clearButton), BorderLayout.SOUTH);
+            JPanel south = new JPanel(new BorderLayout(0, 8));
+            south.setOpaque(false);
+            south.add(modeLabel, BorderLayout.NORTH);
+            south.add(createToolbar(suggestButton, saveButton, updateButton, clearButton), BorderLayout.SOUTH);
+            footer.add(south, BorderLayout.SOUTH);
 
             formCard.add(fields, BorderLayout.NORTH);
             formCard.add(footer, BorderLayout.CENTER);
@@ -1138,20 +1283,24 @@ public class PlacementManagementFrame extends JFrame {
             }
 
             IdLabelItem selectedDrive = (IdLabelItem) driveField.getSelectedItem();
-            List<StudentEligibility> preview = dataService.buildEligibilityPreview(snapshot, selectedDrive.id());
-            long eligibleCount = preview.stream().filter(StudentEligibility::eligible).count();
+            try {
+                List<StudentEligibility> preview = dataService.buildEligibilityPreview(snapshot, selectedDrive.id());
+                long eligibleCount = preview.stream().filter(StudentEligibility::eligible).count();
 
-            StringBuilder builder = new StringBuilder();
-            builder.append("Eligible: ").append(eligibleCount).append(" / ").append(preview.size()).append("\n\n");
-            preview.stream().limit(12).forEach(item -> builder.append(item.eligible() ? "Eligible" : "Blocked")
-                    .append(" - ")
-                    .append(item.student().fullName())
-                    .append(" | ")
-                    .append(item.message())
-                    .append('\n'));
+                StringBuilder builder = new StringBuilder();
+                builder.append("Eligible: ").append(eligibleCount).append(" / ").append(preview.size()).append("\n\n");
+                preview.stream().limit(12).forEach(item -> builder.append(item.eligible() ? "Eligible" : "Blocked")
+                        .append(" - ")
+                        .append(item.student().fullName())
+                        .append(" | ")
+                        .append(item.message())
+                        .append('\n'));
 
-            previewArea.setText(builder.toString());
-            previewArea.setCaretPosition(0);
+                previewArea.setText(builder.toString());
+                previewArea.setCaretPosition(0);
+            } catch (Exception exception) {
+                previewArea.setText(exception.getMessage());
+            }
         }
 
         private void suggestBestCandidate() {
@@ -1160,11 +1309,17 @@ public class PlacementManagementFrame extends JFrame {
             }
 
             IdLabelItem selectedDrive = (IdLabelItem) driveField.getSelectedItem();
-            Student best = dataService.buildEligibilityPreview(snapshot, selectedDrive.id()).stream()
-                    .filter(StudentEligibility::eligible)
-                    .map(StudentEligibility::student)
-                    .max(Comparator.comparingDouble(Student::cgpa))
-                    .orElse(null);
+            Student best;
+            try {
+                best = dataService.buildEligibilityPreview(snapshot, selectedDrive.id()).stream()
+                        .filter(StudentEligibility::eligible)
+                        .map(StudentEligibility::student)
+                        .max(Comparator.comparingDouble(Student::cgpa))
+                        .orElse(null);
+            } catch (Exception exception) {
+                showError(exception);
+                return;
+            }
 
             if (best == null) {
                 JOptionPane.showMessageDialog(this, "No eligible students found for this drive.", "CPMS", JOptionPane.WARNING_MESSAGE);
@@ -1183,20 +1338,74 @@ public class PlacementManagementFrame extends JFrame {
                 return;
             }
 
-            runMutation("Application recorded successfully.", () -> dataService.createApplication(new ApplicationForm(
+            if (runMutation("Application recorded successfully.", () -> dataService.createApplication(new ApplicationForm(
                     selectedStudent.id(),
                     selectedDrive.id(),
                     Objects.requireNonNull(statusField.getSelectedItem()).toString(),
                     text(roundField),
                     notesField.getText().trim()
-            )));
-            clearApplicationForm();
+            )))) {
+                clearApplicationForm();
+            }
+        }
+
+        private void updateApplication() {
+            if (selectedApplicationId == null) {
+                JOptionPane.showMessageDialog(this, "Select an application row first to update it.", "CPMS", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+
+            IdLabelItem selectedStudent = (IdLabelItem) studentField.getSelectedItem();
+            IdLabelItem selectedDrive = (IdLabelItem) driveField.getSelectedItem();
+            if (selectedStudent == null || selectedDrive == null) {
+                JOptionPane.showMessageDialog(this, "Select both a student and a drive first.", "CPMS", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+
+            if (runMutation("Application updated successfully.", () -> dataService.updateApplication(selectedApplicationId, new ApplicationForm(
+                    selectedStudent.id(),
+                    selectedDrive.id(),
+                    Objects.requireNonNull(statusField.getSelectedItem()).toString(),
+                    text(roundField),
+                    notesField.getText().trim()
+            )))) {
+                clearApplicationForm();
+            }
+        }
+
+        private void loadSelectedApplicationIntoForm() {
+            int selectedRow = table.getSelectedRow();
+            if (selectedRow < 0 || snapshot == null) {
+                return;
+            }
+
+            int modelRow = table.convertRowIndexToModel(selectedRow);
+            long applicationId = Long.parseLong(model.getValueAt(modelRow, 0).toString());
+            ApplicationRecord application = snapshot.applications().stream()
+                    .filter(item -> item.id() == applicationId)
+                    .findFirst()
+                    .orElse(null);
+            if (application == null) {
+                return;
+            }
+
+            selectedApplicationId = application.id();
+            selectComboItem(studentField, application.studentId());
+            selectComboItem(driveField, application.driveId());
+            statusField.setSelectedItem(application.status());
+            roundField.setText(application.interviewRound());
+            notesField.setText(application.resultNotes());
+            modeLabel.setText("Edit mode: " + application.studentName() + " -> " + application.companyName());
+            updateEligibilityPreview();
         }
 
         private void clearApplicationForm() {
+            selectedApplicationId = null;
             statusField.setSelectedIndex(0);
             roundField.setText("Screening");
             notesField.setText("");
+            modeLabel.setText("Create mode");
+            table.clearSelection();
         }
     }
 

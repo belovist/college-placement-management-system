@@ -1,6 +1,8 @@
 package com.placementcell.database;
 
 import com.placementcell.config.AppConfig;
+import com.placementcell.exception.DataAccessException;
+import com.placementcell.exception.PlacementCellException;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -22,19 +24,35 @@ public class Database {
         }
     }
 
-    public Connection getConnection() throws SQLException {
-        return DriverManager.getConnection(config.dbUrl(), config.dbUser(), config.dbPassword());
-    }
-
-    public <T> T query(SqlFunction<T> function) throws Exception {
-        try (Connection connection = getConnection()) {
-            return function.apply(connection);
+    public Connection getConnection() throws DataAccessException {
+        try {
+            return DriverManager.getConnection(config.dbUrl(), config.dbUser(), config.dbPassword());
+        } catch (SQLException exception) {
+            throw new DataAccessException("Unable to connect to MySQL. Check your database configuration.", exception);
         }
     }
 
-    public void execute(SqlConsumer consumer) throws Exception {
+    public <T> T query(SqlFunction<T> function) throws PlacementCellException {
+        try (Connection connection = getConnection()) {
+            return function.apply(connection);
+        } catch (PlacementCellException exception) {
+            throw exception;
+        } catch (SQLException exception) {
+            throw new DataAccessException("A database error occurred while loading data.", exception);
+        } catch (Exception exception) {
+            throw new PlacementCellException("Unexpected error while loading data.", exception);
+        }
+    }
+
+    public void execute(SqlConsumer consumer) throws PlacementCellException {
         try (Connection connection = getConnection()) {
             consumer.accept(connection);
+        } catch (PlacementCellException exception) {
+            throw exception;
+        } catch (SQLException exception) {
+            throw new DataAccessException("A database error occurred while saving data.", exception);
+        } catch (Exception exception) {
+            throw new PlacementCellException("Unexpected error while saving data.", exception);
         }
     }
 

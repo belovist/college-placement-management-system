@@ -1,6 +1,7 @@
 package com.placementcell.repository;
 
 import com.placementcell.database.Database;
+import com.placementcell.exception.PlacementCellException;
 import com.placementcell.model.DashboardSummary;
 
 import java.sql.PreparedStatement;
@@ -13,7 +14,7 @@ public class DashboardRepository {
         this.database = database;
     }
 
-    public DashboardSummary fetchSummary() throws Exception {
+    public DashboardSummary fetchSummary() throws PlacementCellException {
         return database.query(connection -> {
             String sql = """
                     SELECT

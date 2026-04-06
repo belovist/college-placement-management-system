@@ -1,6 +1,8 @@
 package com.placementcell.service;
 
 import com.placementcell.database.Database;
+import com.placementcell.exception.NotFoundException;
+import com.placementcell.exception.PlacementCellException;
 import com.placementcell.model.ApplicationForm;
 import com.placementcell.model.ApplicationRecord;
 import com.placementcell.model.Company;
@@ -16,6 +18,11 @@ import com.placementcell.repository.CompanyRepository;
 import com.placementcell.repository.DashboardRepository;
 import com.placementcell.repository.DriveRepository;
 import com.placementcell.repository.StudentRepository;
+import com.placementcell.validation.ApplicationValidator;
+import com.placementcell.validation.CompanyValidator;
+import com.placementcell.validation.DriveValidator;
+import com.placementcell.validation.StudentValidator;
+import com.placementcell.validation.Validator;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -31,6 +38,10 @@ public class PlacementDataService {
     private final DriveRepository driveRepository;
     private final ApplicationRepository applicationRepository;
     private final DashboardRepository dashboardRepository;
+    private final Validator<StudentForm> studentValidator = new StudentValidator();
+    private final Validator<CompanyForm> companyValidator = new CompanyValidator();
+    private final Validator<DriveForm> driveValidator = new DriveValidator();
+    private final Validator<ApplicationForm> applicationValidator = new ApplicationValidator();
 
     public PlacementDataService(Database database) {
         this.studentRepository = new StudentRepository(database);
@@ -40,7 +51,7 @@ public class PlacementDataService {
         this.dashboardRepository = new DashboardRepository(database);
     }
 
-    public PlacementSnapshot loadSnapshot() throws Exception {
+    public PlacementSnapshot loadSnapshot() throws PlacementCellException {
         return new PlacementSnapshot(
                 dashboardRepository.fetchSummary(),
                 studentRepository.findAll(),
@@ -50,33 +61,54 @@ public class PlacementDataService {
         );
     }
 
-    public void createStudent(StudentForm form) throws Exception {
+    public void createStudent(StudentForm form) throws PlacementCellException {
+        studentValidator.validate(form);
         studentRepository.create(form);
     }
 
-    public void createCompany(CompanyForm form) throws Exception {
+    public void updateStudent(long studentId, StudentForm form) throws PlacementCellException {
+        studentValidator.validate(form);
+        studentRepository.update(studentId, form);
+    }
+
+    public void deleteStudent(long studentId) throws PlacementCellException {
+        studentRepository.deleteById(studentId);
+    }
+
+    public void createCompany(CompanyForm form) throws PlacementCellException {
+        companyValidator.validate(form);
         companyRepository.create(form);
     }
 
-    public void createDrive(DriveForm form) throws Exception {
+    public void createDrive(DriveForm form) throws PlacementCellException {
+        driveValidator.validate(form);
         driveRepository.create(form);
     }
 
-    public void createApplication(ApplicationForm form) throws Exception {
+    public void createApplication(ApplicationForm form) throws PlacementCellException {
+        applicationValidator.validate(form);
         applicationRepository.create(form);
     }
 
-    public List<StudentEligibility> buildEligibilityPreview(PlacementSnapshot snapshot, long driveId) {
+    public void updateApplication(long applicationId, ApplicationForm form) throws PlacementCellException {
+        applicationValidator.validate(form);
+        applicationRepository.update(applicationId, form);
+    }
+
+    public List<StudentEligibility> buildEligibilityPreview(PlacementSnapshot snapshot, long driveId) throws PlacementCellException {
         PlacementDrive drive = snapshot.drives().stream()
                 .filter(item -> item.id() == driveId)
                 .findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("Drive was not found."));
+                .orElse(null);
+        if (drive == null) {
+            throw new NotFoundException("Drive was not found.");
+        }
 
         Map<Long, Company> companiesById = snapshot.companies().stream()
                 .collect(Collectors.toMap(Company::id, Function.identity()));
         Company company = companiesById.get(drive.companyId());
         if (company == null) {
-            throw new IllegalArgumentException("Company was not found for the selected drive.");
+            throw new NotFoundException("Company was not found for the selected drive.");
         }
 
         List<StudentEligibility> preview = new ArrayList<>();

@@ -1,12 +1,16 @@
 package com.placementcell.repository;
 
 import com.placementcell.database.Database;
+import com.placementcell.exception.DataAccessException;
+import com.placementcell.exception.NotFoundException;
+import com.placementcell.exception.PlacementCellException;
 import com.placementcell.model.DriveForm;
 import com.placementcell.model.PlacementDrive;
 
 import java.sql.Date;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -17,7 +21,7 @@ public class DriveRepository {
         this.database = database;
     }
 
-    public List<PlacementDrive> findAll() throws Exception {
+    public List<PlacementDrive> findAll() throws PlacementCellException {
         return database.query(connection -> {
             List<PlacementDrive> drives = new ArrayList<>();
             String sql = """
@@ -56,7 +60,7 @@ public class DriveRepository {
         });
     }
 
-    public void create(DriveForm form) throws Exception {
+    public void create(DriveForm form) throws PlacementCellException {
         database.execute(connection -> {
             ensureCompanyExists(connection, form.companyId());
 
@@ -74,20 +78,24 @@ public class DriveRepository {
                 statement.setString(6, form.venue());
                 statement.setString(7, form.status());
                 statement.executeUpdate();
+            } catch (SQLException exception) {
+                throw new DataAccessException("Unable to create placement drive.", exception);
             }
         });
     }
 
-    private void ensureCompanyExists(java.sql.Connection connection, long companyId) throws Exception {
+    private void ensureCompanyExists(java.sql.Connection connection, long companyId) throws PlacementCellException {
         try (PreparedStatement statement = connection.prepareStatement("SELECT COUNT(*) FROM companies WHERE id = ?")) {
             statement.setLong(1, companyId);
 
             try (ResultSet resultSet = statement.executeQuery()) {
                 resultSet.next();
                 if (resultSet.getInt(1) == 0) {
-                    throw new IllegalArgumentException("Select a valid company before creating a drive.");
+                    throw new NotFoundException("Select a valid company before creating a drive.");
                 }
             }
+        } catch (SQLException exception) {
+            throw new DataAccessException("Unable to validate the selected company.", exception);
         }
     }
 }

@@ -1,11 +1,14 @@
 package com.placementcell.repository;
 
 import com.placementcell.database.Database;
+import com.placementcell.exception.DataAccessException;
+import com.placementcell.exception.PlacementCellException;
 import com.placementcell.model.Company;
 import com.placementcell.model.CompanyForm;
 
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -16,7 +19,7 @@ public class CompanyRepository {
         this.database = database;
     }
 
-    public List<Company> findAll() throws Exception {
+    public List<Company> findAll() throws PlacementCellException {
         return database.query(connection -> {
             List<Company> companies = new ArrayList<>();
             String sql = """
@@ -56,7 +59,7 @@ public class CompanyRepository {
         });
     }
 
-    public void create(CompanyForm form) throws Exception {
+    public void create(CompanyForm form) throws PlacementCellException {
         database.execute(connection -> {
             String sql = """
                     INSERT INTO companies (
@@ -84,6 +87,8 @@ public class CompanyRepository {
                 statement.setString(8, form.allowedGender());
                 statement.setString(9, form.status());
                 statement.executeUpdate();
+            } catch (SQLException exception) {
+                throw new DataAccessException("Unable to create company record.", exception);
             }
         });
     }
