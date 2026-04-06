@@ -16,7 +16,7 @@ public record AppConfig(
         Path schemaPath
 ) {
     public static AppConfig load() {
-        Path projectRoot = Paths.get("").toAbsolutePath().normalize();
+    Path projectRoot = resolveProjectRoot();
         Path configPath = projectRoot.resolve("config").resolve("db.properties");
         Properties properties = new Properties();
 
@@ -57,6 +57,14 @@ public record AppConfig(
                 projectRoot,
                 projectRoot.resolve("database").resolve("schema.sql")
         );
+    }
+
+    private static Path resolveProjectRoot() {
+        String explicitProjectRoot = System.getProperty("cpms.projectRoot");
+        if (hasText(explicitProjectRoot)) {
+            return Paths.get(explicitProjectRoot.trim()).toAbsolutePath().normalize();
+        }
+        return Paths.get("").toAbsolutePath().normalize();
     }
 
     private static String choose(String first, String second, String third, String fallback) {

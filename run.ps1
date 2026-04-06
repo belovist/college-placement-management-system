@@ -22,4 +22,9 @@ if (-not (Test-Path $libJar)) {
 }
 
 Write-Host "Launching College Placement Management System..."
-& $javaCommand -cp "$buildDir;$libJar" Main
+Push-Location $projectRoot
+try {
+    & $javaCommand "-Dcpms.projectRoot=$projectRoot" -cp "$buildDir;$libJar" Main
+} finally {
+    Pop-Location
+}
