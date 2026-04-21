@@ -1,11 +1,13 @@
 package com.placementcell.repository;
 
 import com.placementcell.database.Database;
+import com.placementcell.exception.DataAccessException;
 import com.placementcell.exception.PlacementCellException;
 import com.placementcell.model.DashboardSummary;
 
-import java.sql.PreparedStatement;
+import java.sql.CallableStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 
 public class DashboardRepository {
     private final Database database;
@@ -14,20 +16,20 @@ public class DashboardRepository {
         this.database = database;
     }
 
+    /**
+     * Calls the stored procedure getDashboardSummary() which returns a single-row
+     * result set with all key metrics.  Stored procedures are called with
+     * CallableStatement using the {CALL ...} escape syntax.
+     */
     public DashboardSummary fetchSummary() throws PlacementCellException {
         return database.query(connection -> {
-            String sql = """
-                    SELECT
-                        (SELECT COUNT(*) FROM students) AS total_students,
-                        (SELECT COUNT(*) FROM companies) AS total_companies,
-                        (SELECT COUNT(*) FROM placement_drives WHERE UPPER(status) IN ('OPEN', 'SCHEDULED', 'ACTIVE')) AS active_drives,
-                        (SELECT COUNT(*) FROM applications) AS total_applications,
-                        (SELECT COUNT(*) FROM students WHERE UPPER(placement_status) = 'PLACED') AS placed_students
-                    """;
-
-            try (PreparedStatement statement = connection.prepareStatement(sql);
+            try (CallableStatement statement = connection.prepareCall("{CALL getDashboardSummary()}");
                  ResultSet resultSet = statement.executeQuery()) {
-                resultSet.next();
+
+                if (!resultSet.next()) {
+                    throw new DataAccessException("getDashboardSummary() returned no rows.", null);
+                }
+
                 return new DashboardSummary(
                         resultSet.getLong("total_students"),
                         resultSet.getLong("total_companies"),
@@ -35,6 +37,8 @@ public class DashboardRepository {
                         resultSet.getLong("total_applications"),
                         resultSet.getLong("placed_students")
                 );
+            } catch (SQLException exception) {
+                throw new DataAccessException("Unable to load dashboard summary.", exception);
             }
         });
     }

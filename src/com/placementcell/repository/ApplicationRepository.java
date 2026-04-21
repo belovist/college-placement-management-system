@@ -70,6 +70,9 @@ public class ApplicationRepository {
 
     public void create(ApplicationForm form) throws PlacementCellException {
         database.execute(connection -> {
+            // Eligibility and duplicate checks run inside a transaction.
+            // placement_status recalculation is handled by the DB trigger
+            // after_application_insert — no Java-side UPDATE needed.
             connection.setAutoCommit(false);
             try {
                 EligibilitySnapshot snapshot = fetchEligibilitySnapshot(connection, form.studentId(), form.driveId());
@@ -89,9 +92,9 @@ public class ApplicationRepository {
                     statement.setString(5, clean(form.interviewRound(), "Screening"));
                     statement.setString(6, form.resultNotes() == null ? "" : form.resultNotes().trim());
                     statement.executeUpdate();
+                    // DB trigger after_application_insert fires here and updates placement_status
                 }
 
-                recalculateStudentStatus(connection, form.studentId());
                 connection.commit();
             } catch (PlacementCellException exception) {
                 connection.rollback();
@@ -107,9 +110,11 @@ public class ApplicationRepository {
 
     public void update(long applicationId, ApplicationForm form) throws PlacementCellException {
         database.execute(connection -> {
+            // placement_status recalculation is handled by the DB trigger
+            // after_application_update — no Java-side UPDATE needed.
             connection.setAutoCommit(false);
             try {
-                long oldStudentId = fetchExistingStudentId(connection, applicationId);
+                fetchExistingStudentId(connection, applicationId); // validate existence
                 EligibilitySnapshot snapshot = fetchEligibilitySnapshot(connection, form.studentId(), form.driveId());
                 ensureEligible(snapshot);
                 ensureNotDuplicate(connection, form.studentId(), form.driveId(), applicationId);
@@ -133,13 +138,12 @@ public class ApplicationRepository {
                     statement.setLong(6, applicationId);
 
                     int rowsUpdated = statement.executeUpdate();
+                    // DB trigger after_application_update fires here
                     if (rowsUpdated == 0) {
                         throw new NotFoundException("Application record was not found.");
                     }
                 }
 
-                recalculateStudentStatus(connection, oldStudentId);
-                recalculateStudentStatus(connection, form.studentId());
                 connection.commit();
             } catch (PlacementCellException exception) {
                 connection.rollback();
@@ -152,6 +156,8 @@ public class ApplicationRepository {
             }
         });
     }
+
+    // ── Private helpers ────────────────────────────────────────────────────
 
     private EligibilitySnapshot fetchEligibilitySnapshot(Connection connection, long studentId, long driveId) throws PlacementCellException {
         String sql = """
@@ -200,11 +206,9 @@ public class ApplicationRepository {
         if (snapshot.cgpa() < snapshot.minCgpa()) {
             throw new EligibilityException(snapshot.studentName() + " does not meet the CGPA requirement for " + snapshot.driveTitle() + ".");
         }
-
         if (snapshot.backlogs() > snapshot.maxBacklogs()) {
             throw new EligibilityException(snapshot.studentName() + " exceeds the backlog limit for " + snapshot.driveTitle() + ".");
         }
-
         String allowedGender = clean(snapshot.allowedGender(), "Any");
         if (!"ANY".equalsIgnoreCase(allowedGender) && !allowedGender.equalsIgnoreCase(snapshot.gender())) {
             throw new EligibilityException(snapshot.studentName() + " does not match the gender eligibility for " + snapshot.companyName() + ".");
@@ -239,7 +243,6 @@ public class ApplicationRepository {
                 "SELECT student_id FROM applications WHERE id = ?"
         )) {
             statement.setLong(1, applicationId);
-
             try (ResultSet resultSet = statement.executeQuery()) {
                 if (!resultSet.next()) {
                     throw new NotFoundException("Application record was not found.");
@@ -248,44 +251,6 @@ public class ApplicationRepository {
             }
         } catch (SQLException exception) {
             throw new DataAccessException("Unable to load current application details.", exception);
-        }
-    }
-
-    private void recalculateStudentStatus(Connection connection, long studentId) throws PlacementCellException {
-        String status = "AVAILABLE";
-
-        try (PreparedStatement statusQuery = connection.prepareStatement(
-                "SELECT status FROM applications WHERE student_id = ?"
-        )) {
-            statusQuery.setLong(1, studentId);
-
-            boolean inProcess = false;
-            try (ResultSet resultSet = statusQuery.executeQuery()) {
-                while (resultSet.next()) {
-                    String applicationStatus = clean(resultSet.getString("status"), "");
-                    if ("SELECTED".equalsIgnoreCase(applicationStatus)) {
-                        status = "PLACED";
-                        break;
-                    }
-                    if ("APPLIED".equalsIgnoreCase(applicationStatus) || "SHORTLISTED".equalsIgnoreCase(applicationStatus)) {
-                        inProcess = true;
-                    }
-                }
-            }
-
-            if (!"PLACED".equals(status) && inProcess) {
-                status = "IN PROCESS";
-            }
-
-            try (PreparedStatement updateStatement = connection.prepareStatement(
-                    "UPDATE students SET placement_status = ? WHERE id = ?"
-            )) {
-                updateStatement.setString(1, status);
-                updateStatement.setLong(2, studentId);
-                updateStatement.executeUpdate();
-            }
-        } catch (SQLException exception) {
-            throw new DataAccessException("Unable to refresh student placement status.", exception);
         }
     }
 
