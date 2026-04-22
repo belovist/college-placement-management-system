@@ -69,7 +69,519 @@ public class PlacementManagementFrame extends JFrame {
     private final JLabel headerSubtitle = new JLabel("Pure Java Swing frontend with MySQL-backed placement workflows.");
     private final Map<String, JButton> navigationButtons = new LinkedHashMap<>();
     private final Map<String, SnapshotConsumer> snapshotConsumers = new LinkedHashMap<>();
-
+private class CompaniesPanel extends JPanel implements SnapshotConsumer {
+        private final DefaultTableModel model = createModel(
+                "ID", "Company", "Role", "Location", "Package", "Min CGPA", "Backlogs", "Status");
+        private final JTable table = createTable(model);
+        private final TableRowSorter<DefaultTableModel> sorter = new TableRowSorter<>(model);
+        private final JTextField searchField   = new JTextField(18);
+        private final JComboBox<String> statusFilter = new JComboBox<>(
+                new String[]{"All", "ACTIVE", "PAUSED", "CLOSED"});
+ 
+        // Form fields
+        private final JLabel    modeLabel        = createCaption("Create mode");
+        private final JTextField companyNameField = new JTextField();
+        private final JTextField locationField    = new JTextField();
+        private final JTextField branchField      = new JTextField();
+        private final JTextField roleField        = new JTextField();
+        private final JTextField packageField     = new JTextField();
+        private final JTextField minCgpaField     = new JTextField();
+        private final JTextField maxBacklogsField = new JTextField("0");
+        private final JComboBox<String> genderField = new JComboBox<>(
+                new String[]{"Any", "Female", "Male"});
+        private final JComboBox<String> statusField = new JComboBox<>(
+                new String[]{"ACTIVE", "PAUSED", "CLOSED"});
+ 
+        private Long selectedCompanyId;
+ 
+        private CompaniesPanel() {
+            setOpaque(false);
+            setLayout(new BorderLayout(0, 14));
+ 
+            UiTheme.styleField(searchField);
+            UiTheme.styleCombo(statusFilter);
+            configureTableFilter(sorter, searchField, statusFilter, 7);
+            table.setRowSorter(sorter);
+ 
+            // Load selected row into form when user clicks a table row
+            table.getSelectionModel().addListSelectionListener(event -> {
+                if (!event.getValueIsAdjusting()) {
+                    loadSelectedCompanyIntoForm();
+                }
+            });
+ 
+            JPanel formCard = buildFormCard("Register / Edit Company",
+                    "Create or update recruiter details and eligibility rules.");
+            JPanel fields = createFieldGrid();
+            GridBagConstraints constraints = new GridBagConstraints();
+            constraints.insets = new Insets(0, 0, 10, 10);
+ 
+            List.of(companyNameField, locationField, branchField, roleField,
+                    packageField, minCgpaField, maxBacklogsField).forEach(UiTheme::styleField);
+            UiTheme.styleCombo(genderField);
+            UiTheme.styleCombo(statusField);
+ 
+            addField(fields, constraints, 0, "Company Name",   companyNameField);
+            addField(fields, constraints, 1, "Location",       locationField);
+            addField(fields, constraints, 2, "Branch",         branchField);
+            addField(fields, constraints, 3, "Job Role",       roleField);
+            addField(fields, constraints, 4, "Package (LPA)",  packageField);
+            addField(fields, constraints, 5, "Min CGPA",       minCgpaField);
+            addField(fields, constraints, 6, "Max Backlogs",   maxBacklogsField);
+            addField(fields, constraints, 7, "Allowed Gender", genderField);
+            addField(fields, constraints, 8, "Status",         statusField);
+ 
+            JButton saveButton   = new JButton("Save Company");
+            JButton updateButton = new JButton("Update Selected");
+            JButton deleteButton = new JButton("Delete Selected");
+            JButton clearButton  = new JButton("Clear");
+ 
+            UiTheme.stylePrimaryButton(saveButton);
+            UiTheme.styleSecondaryButton(updateButton);
+            UiTheme.styleSecondaryButton(deleteButton);
+            UiTheme.styleSecondaryButton(clearButton);
+ 
+            saveButton.addActionListener(event   -> saveCompany());
+            updateButton.addActionListener(event -> updateCompany());
+            deleteButton.addActionListener(event -> deleteCompany());
+            clearButton.addActionListener(event  -> clearCompanyForm());
+ 
+            JPanel footer = new JPanel(new BorderLayout(0, 8));
+            footer.setOpaque(false);
+            footer.add(modeLabel, BorderLayout.NORTH);
+            footer.add(createToolbar(saveButton, updateButton, deleteButton, clearButton),
+                    BorderLayout.SOUTH);
+ 
+            formCard.add(fields, BorderLayout.CENTER);
+            formCard.add(footer, BorderLayout.SOUTH);
+ 
+            JPanel tableCard = buildFormCard("Company Directory",
+                    "Review openings, packages, and active recruiter rules.");
+            JButton exportButton  = new JButton("Export CSV");
+            JButton refreshButton = new JButton("Refresh");
+            UiTheme.styleSecondaryButton(exportButton);
+            UiTheme.styleSecondaryButton(refreshButton);
+            exportButton.addActionListener(event  -> exportTable(table, "companies.csv"));
+            refreshButton.addActionListener(event -> refreshSnapshot(true, "Company data refreshed."));
+ 
+            tableCard.add(createToolbar(
+                    createCaption("Search"), searchField,
+                    createCaption("Status"), statusFilter,
+                    refreshButton, exportButton), BorderLayout.NORTH);
+            tableCard.add(createScrollPane(table), BorderLayout.CENTER);
+ 
+            JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, formCard, tableCard);
+            splitPane.setResizeWeight(0.34);
+            splitPane.setBorder(null);
+            add(splitPane, BorderLayout.CENTER);
+        }
+ 
+        @Override
+        public void accept(PlacementSnapshot snapshot) {
+            model.setRowCount(0);
+            snapshot.companies().forEach(company -> model.addRow(new Object[]{
+                    company.id(),
+                    company.companyName(),
+                    company.jobRole(),
+                    company.location(),
+                    formatDecimal(company.packageLpa()),
+                    formatDecimal(company.minCgpa()),
+                    company.maxBacklogs(),
+                    company.status()
+            }));
+        }
+ 
+        // ── Actions ────────────────────────────────────────────────────────
+ 
+        private void saveCompany() {
+            if (runMutation("Company saved successfully.",
+                    () -> dataService.createCompany(buildForm()))) {
+                clearCompanyForm();
+            }
+        }
+ 
+        private void updateCompany() {
+            if (selectedCompanyId == null) {
+                JOptionPane.showMessageDialog(this,
+                        "Select a company row first to update it.", "CPMS",
+                        JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            long idToUpdate = selectedCompanyId;
+            if (runMutation("Company updated successfully.",
+                    () -> dataService.updateCompany(idToUpdate, buildForm()))) {
+                clearCompanyForm();
+            }
+        }
+ 
+        private void deleteCompany() {
+            if (selectedCompanyId == null) {
+                JOptionPane.showMessageDialog(this,
+                        "Select a company row first to delete it.", "CPMS",
+                        JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            int confirm = JOptionPane.showConfirmDialog(this,
+                    "Delete this company? All linked drives and applications will also be removed.",
+                    "Confirm Delete", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+            if (confirm != JOptionPane.YES_OPTION) return;
+ 
+            long idToDelete = selectedCompanyId;
+            if (runMutation("Company deleted successfully.",
+                    () -> dataService.deleteCompany(idToDelete))) {
+                clearCompanyForm();
+            }
+        }
+ 
+        // ── Form helpers ───────────────────────────────────────────────────
+ 
+        private CompanyForm buildForm() {
+            return new CompanyForm(
+                    text(companyNameField),
+                    text(locationField),
+                    optionalText(branchField),
+                    text(roleField),
+                    parseDouble(packageField, "Package"),
+                    parseDouble(minCgpaField, "Minimum CGPA"),
+                    parseInt(maxBacklogsField, "Max backlogs"),
+                    Objects.requireNonNull(genderField.getSelectedItem()).toString(),
+                    Objects.requireNonNull(statusField.getSelectedItem()).toString()
+            );
+        }
+ 
+        private void loadSelectedCompanyIntoForm() {
+            int selectedRow = table.getSelectedRow();
+            if (selectedRow < 0 || snapshot == null) return;
+ 
+            int modelRow  = table.convertRowIndexToModel(selectedRow);
+            long companyId = Long.parseLong(model.getValueAt(modelRow, 0).toString());
+ 
+            Company company = snapshot.companies().stream()
+                    .filter(c -> c.id() == companyId)
+                    .findFirst().orElse(null);
+            if (company == null) return;
+ 
+            selectedCompanyId = company.id();
+            companyNameField.setText(company.companyName());
+            locationField.setText(company.location());
+            branchField.setText(company.branch());
+            roleField.setText(company.jobRole());
+            packageField.setText(formatDecimal(company.packageLpa()));
+            minCgpaField.setText(formatDecimal(company.minCgpa()));
+            maxBacklogsField.setText(String.valueOf(company.maxBacklogs()));
+            genderField.setSelectedItem(company.allowedGender());
+            statusField.setSelectedItem(company.status());
+            modeLabel.setText("Edit mode: " + company.companyName());
+        }
+ 
+        private void clearCompanyForm() {
+            selectedCompanyId = null;
+            companyNameField.setText("");
+            locationField.setText("");
+            branchField.setText("");
+            roleField.setText("");
+            packageField.setText("");
+            minCgpaField.setText("");
+            maxBacklogsField.setText("0");
+            genderField.setSelectedIndex(0);
+            statusField.setSelectedIndex(0);
+            modeLabel.setText("Create mode");
+            table.clearSelection();
+        }
+    }
+ 
+ 
+// ── PASTE THIS BLOCK 2: replaces DrivesPanel ───────────────────────────────
+ 
+    private class DrivesPanel extends JPanel implements SnapshotConsumer {
+        private final DefaultTableModel model = createModel(
+                "ID", "Title", "Company", "Date", "Mode", "Venue", "Duration", "Status");
+        private final JTable table = createTable(model);
+        private final TableRowSorter<DefaultTableModel> sorter = new TableRowSorter<>(model);
+        private final JTextField searchField = new JTextField(18);
+        private final JComboBox<String> statusFilter = new JComboBox<>(
+                new String[]{"All", "OPEN", "SCHEDULED", "ACTIVE", "CLOSED"});
+ 
+        // Form fields
+        private final JLabel              modeLabel    = createCaption("Create mode");
+        private final JComboBox<IdLabelItem> companyField = new JComboBox<>();
+        private final JTextField          titleField   = new JTextField();
+        private final JTextField          dateField    = new JTextField(
+                LocalDate.now().plusDays(7).toString());
+        private final JTextField          durationField = new JTextField("1");
+        private final JComboBox<String>   modeField    = new JComboBox<>(
+                new String[]{"On Campus", "Hybrid", "Online"});
+        private final JTextField          venueField   = new JTextField();
+        private final JComboBox<String>   statusField  = new JComboBox<>(
+                new String[]{"OPEN", "SCHEDULED", "ACTIVE", "CLOSED"});
+        private final JTextArea           rulesPreview = new JTextArea();
+ 
+        private Long selectedDriveId;
+ 
+        private DrivesPanel() {
+            setOpaque(false);
+            setLayout(new BorderLayout(0, 14));
+ 
+            UiTheme.styleField(searchField);
+            UiTheme.styleCombo(statusFilter);
+            configureTableFilter(sorter, searchField, statusFilter, 7);
+            table.setRowSorter(sorter);
+ 
+            // Load selected row into form when user clicks a table row
+            table.getSelectionModel().addListSelectionListener(event -> {
+                if (!event.getValueIsAdjusting()) {
+                    loadSelectedDriveIntoForm();
+                }
+            });
+ 
+            JPanel formCard = buildFormCard("Create / Edit Placement Drive",
+                    "Schedule a drive and connect it to a registered company.");
+            JPanel fields = createFieldGrid();
+            GridBagConstraints constraints = new GridBagConstraints();
+            constraints.insets = new Insets(0, 0, 10, 10);
+ 
+            List.of(titleField, dateField, durationField, venueField).forEach(UiTheme::styleField);
+            UiTheme.styleCombo(companyField);
+            UiTheme.styleCombo(modeField);
+            UiTheme.styleCombo(statusField);
+            UiTheme.styleArea(rulesPreview);
+            rulesPreview.setEditable(false);
+            rulesPreview.setRows(5);
+            rulesPreview.setBackground(java.awt.Color.WHITE);
+ 
+            companyField.addActionListener(event -> updateRulesPreview());
+ 
+            addField(fields, constraints, 0, "Company",               companyField);
+            addField(fields, constraints, 1, "Drive Title",           titleField);
+            addField(fields, constraints, 2, "Drive Date (YYYY-MM-DD)", dateField);
+            addField(fields, constraints, 3, "Duration (Days)",       durationField);
+            addField(fields, constraints, 4, "Mode",                  modeField);
+            addField(fields, constraints, 5, "Venue",                 venueField);
+            addField(fields, constraints, 6, "Status",                statusField);
+ 
+            JButton saveButton   = new JButton("Create Drive");
+            JButton updateButton = new JButton("Update Selected");
+            JButton deleteButton = new JButton("Delete Selected");
+            JButton clearButton  = new JButton("Clear");
+ 
+            UiTheme.stylePrimaryButton(saveButton);
+            UiTheme.styleSecondaryButton(updateButton);
+            UiTheme.styleSecondaryButton(deleteButton);
+            UiTheme.styleSecondaryButton(clearButton);
+ 
+            saveButton.addActionListener(event   -> saveDrive());
+            updateButton.addActionListener(event -> updateDrive());
+            deleteButton.addActionListener(event -> deleteDrive());
+            clearButton.addActionListener(event  -> clearDriveForm());
+ 
+            JPanel bottom = new JPanel(new BorderLayout(0, 10));
+            bottom.setOpaque(false);
+            bottom.add(createCaption("Selected company eligibility rules"), BorderLayout.NORTH);
+            bottom.add(createScrollPane(rulesPreview), BorderLayout.CENTER);
+ 
+            JPanel actionFooter = new JPanel(new BorderLayout(0, 8));
+            actionFooter.setOpaque(false);
+            actionFooter.add(modeLabel, BorderLayout.NORTH);
+            actionFooter.add(createToolbar(saveButton, updateButton, deleteButton, clearButton),
+                    BorderLayout.SOUTH);
+            bottom.add(actionFooter, BorderLayout.SOUTH);
+ 
+            formCard.add(fields, BorderLayout.CENTER);
+            formCard.add(bottom, BorderLayout.SOUTH);
+ 
+            JPanel tableCard = buildFormCard("Drive Calendar",
+                    "Monitor every placement drive and its current status.");
+            JButton exportButton  = new JButton("Export CSV");
+            JButton refreshButton = new JButton("Refresh");
+            UiTheme.styleSecondaryButton(exportButton);
+            UiTheme.styleSecondaryButton(refreshButton);
+            exportButton.addActionListener(event  -> exportTable(table, "drives.csv"));
+            refreshButton.addActionListener(event -> refreshSnapshot(true, "Drive data refreshed."));
+ 
+            tableCard.add(createToolbar(
+                    createCaption("Search"), searchField,
+                    createCaption("Status"), statusFilter,
+                    refreshButton, exportButton), BorderLayout.NORTH);
+            tableCard.add(createScrollPane(table), BorderLayout.CENTER);
+ 
+            JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, formCard, tableCard);
+            splitPane.setResizeWeight(0.36);
+            splitPane.setBorder(null);
+            add(splitPane, BorderLayout.CENTER);
+        }
+ 
+        @Override
+        public void accept(PlacementSnapshot snapshot) {
+            IdLabelItem previous = (IdLabelItem) companyField.getSelectedItem();
+            companyField.removeAllItems();
+            snapshot.companies().forEach(company -> companyField.addItem(
+                    new IdLabelItem(company.id(), company.companyName() + " - " + company.jobRole())));
+            restoreSelection(companyField, previous);
+ 
+            model.setRowCount(0);
+            snapshot.drives().forEach(drive -> model.addRow(new Object[]{
+                    drive.id(),
+                    drive.title(),
+                    drive.companyName(),
+                    drive.driveDate(),
+                    drive.mode(),
+                    drive.venue(),
+                    drive.durationDays(),
+                    drive.status()
+            }));
+            updateRulesPreview();
+        }
+ 
+        // ── Actions ────────────────────────────────────────────────────────
+ 
+        private void saveDrive() {
+            IdLabelItem selectedCompany = (IdLabelItem) companyField.getSelectedItem();
+            if (selectedCompany == null) {
+                JOptionPane.showMessageDialog(this, "Register a company first.", "CPMS",
+                        JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            if (runMutation("Placement drive created successfully.",
+                    () -> dataService.createDrive(buildForm(selectedCompany.id())))) {
+                clearDriveForm();
+            }
+        }
+ 
+        private void updateDrive() {
+            if (selectedDriveId == null) {
+                JOptionPane.showMessageDialog(this,
+                        "Select a drive row first to update it.", "CPMS",
+                        JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            IdLabelItem selectedCompany = (IdLabelItem) companyField.getSelectedItem();
+            if (selectedCompany == null) {
+                JOptionPane.showMessageDialog(this, "Select a valid company.", "CPMS",
+                        JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            long idToUpdate = selectedDriveId;
+            if (runMutation("Placement drive updated successfully.",
+                    () -> dataService.updateDrive(idToUpdate, buildForm(selectedCompany.id())))) {
+                clearDriveForm();
+            }
+        }
+ 
+        private void deleteDrive() {
+            if (selectedDriveId == null) {
+                JOptionPane.showMessageDialog(this,
+                        "Select a drive row first to delete it.", "CPMS",
+                        JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            int confirm = JOptionPane.showConfirmDialog(this,
+                    "Delete this drive? All linked applications will also be removed.",
+                    "Confirm Delete", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+            if (confirm != JOptionPane.YES_OPTION) return;
+ 
+            long idToDelete = selectedDriveId;
+            if (runMutation("Placement drive deleted successfully.",
+                    () -> dataService.deleteDrive(idToDelete))) {
+                clearDriveForm();
+            }
+        }
+ 
+        // ── Form helpers ───────────────────────────────────────────────────
+ 
+        private DriveForm buildForm(long companyId) {
+            return new DriveForm(
+                    companyId,
+                    text(titleField),
+                    LocalDate.parse(text(dateField)),
+                    parseInt(durationField, "Duration"),
+                    Objects.requireNonNull(modeField.getSelectedItem()).toString(),
+                    text(venueField),
+                    Objects.requireNonNull(statusField.getSelectedItem()).toString()
+            );
+        }
+ 
+        private void loadSelectedDriveIntoForm() {
+            int selectedRow = table.getSelectedRow();
+            if (selectedRow < 0 || snapshot == null) return;
+ 
+            int modelRow = table.convertRowIndexToModel(selectedRow);
+            long driveId = Long.parseLong(model.getValueAt(modelRow, 0).toString());
+ 
+            PlacementDrive drive = snapshot.drives().stream()
+                    .filter(d -> d.id() == driveId)
+                    .findFirst().orElse(null);
+            if (drive == null) return;
+ 
+            selectedDriveId = drive.id();
+            selectComboItem(companyField, drive.companyId());
+            titleField.setText(drive.title());
+            dateField.setText(drive.driveDate());
+            durationField.setText(String.valueOf(drive.durationDays()));
+            modeField.setSelectedItem(drive.mode());
+            venueField.setText(drive.venue());
+            statusField.setSelectedItem(drive.status());
+            modeLabel.setText("Edit mode: " + drive.title());
+            updateRulesPreview();
+        }
+ 
+        private void updateRulesPreview() {
+            if (snapshot == null || companyField.getSelectedItem() == null) {
+                rulesPreview.setText("Select a company to view its eligibility rules.");
+                return;
+            }
+            IdLabelItem selected = (IdLabelItem) companyField.getSelectedItem();
+            Company company = snapshot.companies().stream()
+                    .filter(c -> c.id() == selected.id())
+                    .findFirst().orElse(null);
+            if (company == null) {
+                rulesPreview.setText("Company details unavailable.");
+                return;
+            }
+ 
+            // Also show DB function result for eligible count if a drive is selected
+            String eligibleLine = "";
+            if (selectedDriveId != null) {
+                try {
+                    int count = dataService.fetchEligibleCountFromDb(selectedDriveId);
+                    eligibleLine = "Eligible students (DB fn): " + count + "\n";
+                } catch (Exception ignored) {
+                    // Non-critical — don't crash the panel if function fails
+                }
+            }
+ 
+            rulesPreview.setText("""
+                    Recruiter: %s
+                    Role: %s
+                    Package: %s LPA
+                    Minimum CGPA: %s
+                    Maximum Backlogs: %d
+                    Allowed Gender: %s
+                    Current Status: %s
+                    %s""".formatted(
+                    company.companyName(),
+                    company.jobRole(),
+                    formatDecimal(company.packageLpa()),
+                    formatDecimal(company.minCgpa()),
+                    company.maxBacklogs(),
+                    company.allowedGender(),
+                    company.status(),
+                    eligibleLine
+            ));
+        }
+ 
+        private void clearDriveForm() {
+            selectedDriveId = null;
+            titleField.setText("");
+            dateField.setText(LocalDate.now().plusDays(7).toString());
+            durationField.setText("1");
+            modeField.setSelectedIndex(0);
+            venueField.setText("");
+            statusField.setSelectedIndex(0);
+            modeLabel.setText("Create mode");
+            table.clearSelection();
+            updateRulesPreview();
+        }
+    }
     private PlacementSnapshot snapshot;
 
     public PlacementManagementFrame(PlacementDataService dataService) {
