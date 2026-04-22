@@ -84,14 +84,72 @@ public class DriveRepository {
         });
     }
 
-    private void ensureCompanyExists(java.sql.Connection connection, long companyId) throws PlacementCellException {
-        try (PreparedStatement statement = connection.prepareStatement("SELECT COUNT(*) FROM companies WHERE id = ?")) {
-            statement.setLong(1, companyId);
+    // ── NEW: update ────────────────────────────────────────────────────────
+    public void update(long driveId, DriveForm form) throws PlacementCellException {
+        database.execute(connection -> {
+            ensureCompanyExists(connection, form.companyId());
 
+            String sql = """
+                    UPDATE placement_drives
+                    SET company_id    = ?,
+                        title         = ?,
+                        drive_date    = ?,
+                        duration_days = ?,
+                        mode          = ?,
+                        venue         = ?,
+                        status        = ?
+                    WHERE id = ?
+                    """;
+
+            try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                statement.setLong(1, form.companyId());
+                statement.setString(2, form.title());
+                statement.setDate(3, Date.valueOf(form.driveDate()));
+                statement.setInt(4, form.durationDays());
+                statement.setString(5, form.mode());
+                statement.setString(6, form.venue());
+                statement.setString(7, form.status());
+                statement.setLong(8, driveId);
+
+                int rowsUpdated = statement.executeUpdate();
+                if (rowsUpdated == 0) {
+                    throw new NotFoundException("Placement drive record was not found.");
+                }
+            } catch (SQLException exception) {
+                throw new DataAccessException("Unable to update placement drive.", exception);
+            }
+        });
+    }
+
+    // ── NEW: deleteById ────────────────────────────────────────────────────
+    // Deleting a drive cascades and removes all applications linked to it
+    // (defined in schema FK ON DELETE CASCADE).
+    public void deleteById(long driveId) throws PlacementCellException {
+        database.execute(connection -> {
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "DELETE FROM placement_drives WHERE id = ?"
+            )) {
+                statement.setLong(1, driveId);
+                int rowsDeleted = statement.executeUpdate();
+                if (rowsDeleted == 0) {
+                    throw new NotFoundException("Placement drive record was not found.");
+                }
+            } catch (SQLException exception) {
+                throw new DataAccessException("Unable to delete placement drive.", exception);
+            }
+        });
+    }
+
+    // ── Private helper ─────────────────────────────────────────────────────
+    private void ensureCompanyExists(java.sql.Connection connection, long companyId) throws PlacementCellException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT COUNT(*) FROM companies WHERE id = ?"
+        )) {
+            statement.setLong(1, companyId);
             try (ResultSet resultSet = statement.executeQuery()) {
                 resultSet.next();
                 if (resultSet.getInt(1) == 0) {
-                    throw new NotFoundException("Select a valid company before creating a drive.");
+                    throw new NotFoundException("Select a valid company before creating or updating a drive.");
                 }
             }
         } catch (SQLException exception) {
